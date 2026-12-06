@@ -1,115 +1,90 @@
-# shared/db.py
+# shared/db_pymssql.py
 
-import os
 import logging
-import pymssql
+import os
+import time
 from contextlib import contextmanager
 
-class AzureSQLDB:
-    def __init__(self):
-        # Read connection info from environment variables
-        self.server   = os.getenv("DB_HOST")
-        self.database = os.getenv("DB_NAME")
-        self.user     = os.getenv("DB_USER")
-        self.password = os.getenv("DB_PASS")
+import pymssql
 
-        # Optionally, if you need a custom port:
-        # self.port = int(os.getenv("DB_PORT", "1433"))
+# The serverless database auto-pauses after 15 idle minutes. The first
+# connection after a pause fails (error 40613 "database not currently
+# available") while it resumes, which takes up to about a minute. Retrying the
+# *connect* step is always safe: no SQL has run yet, so nothing can be applied
+# twice.
+CONNECT_RETRY_DELAYS = (3, 5, 8, 10, 12, 15)  # seconds; ~53s total
+
+
+class AzureSQLDB:
+    def __init__(self, connect=None, sleep=None):
+        self.server = os.getenv("DB_HOST")
+        self.database = os.getenv("DB_NAME")
+        self.user = os.getenv("DB_USER")
+        self.password = os.getenv("DB_PASS")
+        self._connect = connect or pymssql.connect
+        self._sleep = sleep or time.sleep
 
         if not all([self.server, self.database, self.user, self.password]):
             missing = [k for k in ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASS") if not os.getenv(k)]
             raise RuntimeError(f"Missing required environment variable(s): {', '.join(missing)}")
 
+    def _open(self):
+        attempts = len(CONNECT_RETRY_DELAYS) + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._connect(
+                    server=self.server,
+                    user=self.user,
+                    password=self.password,
+                    database=self.database,
+                    login_timeout=30,
+                )
+            except (pymssql.OperationalError, pymssql.InterfaceError) as e:
+                if attempt == attempts:
+                    raise
+                delay = CONNECT_RETRY_DELAYS[attempt - 1]
+                logging.warning(
+                    "DB connect attempt %d/%d failed (%s); database may be resuming. Retrying in %ss.",
+                    attempt, attempts, e, delay,
+                )
+                self._sleep(delay)
+
     @contextmanager
     def get_connection(self):
-        """
-        Context manager that yields a pymssql connection.
-        Automatically closes when done.
-        """
-        conn = None
+        conn = self._open()
         try:
-            # If you need to specify a port other than 1433, add port=self.port
-            conn = pymssql.connect(
-                server=self.server,
-                user=self.user,
-                password=self.password,
-                database=self.database,
-                # port=self.port  # uncomment if you use a non-default port
-            )
             yield conn
-        except Exception as e:
-            logging.error(f"Error opening pymssql connection: {e}")
-            raise
         finally:
-            if conn:
-                conn.close()
+            conn.close()
 
     @contextmanager
     def get_cursor(self):
-        """
-        Context manager that yields a cursor (as a dict cursor).
-        Commits on execute() and closes automatically.
-        """
+        """Yields a dict cursor. Rolls back on error; always closes."""
         with self.get_connection() as conn:
-            # as_dict=True makes each row returned as a Python dict
             cursor = conn.cursor(as_dict=True)
             try:
                 yield cursor
-                # If you want auto-commit behavior after each statement,
-                # you could do conn.commit() here, but for fetches it isn't needed.
-            except Exception as e:
-                logging.error(f"Cursor operation failed: {e}")
+            except Exception:
                 conn.rollback()
                 raise
             finally:
                 cursor.close()
 
     def execute(self, sql, params=()):
-        """
-        Executes INSERT/UPDATE/DELETE (or any non‐SELECT SQL). Returns rowcount.
-        """
+        """Run INSERT/UPDATE/DELETE, commit, and return the affected row count."""
         with self.get_cursor() as cursor:
-            try:
-                if params:
-                    cursor.execute(sql, params)
-                else:
-                    cursor.execute(sql)
-                # Commit after the DML operation
-                cursor.connection.commit()
-                return cursor.rowcount
-            except Exception as e:
-                logging.error(f"Failed to execute SQL: '{sql}' with params {params}. Error: {e}")
-                raise
+            if params:
+                cursor.execute(sql, params)
+            else:
+                cursor.execute(sql)
+            cursor.connection.commit()
+            return cursor.rowcount
 
     def fetch_all(self, sql, params=()):
-        """
-        Executes a SELECT and returns a list of dicts, one per row.
-        Each dict maps column names to values.
-        """
+        """Run a SELECT and return a list of dicts (column name -> value)."""
         with self.get_cursor() as cursor:
-            try:
-                if params:
-                    cursor.execute(sql, params)
-                else:
-                    cursor.execute(sql)
-                rows = cursor.fetchall()  # because as_dict=True, each row is already a dict
-                return rows
-            except Exception as e:
-                logging.error(f"Failed to fetch all for SQL: '{sql}' with params {params}. Error: {e}")
-                raise
-
-    def fetch_generator(self, sql, params=()):
-        """
-        Executes a SELECT and yields one row dict at a time.
-        """
-        with self.get_cursor() as cursor:
-            try:
-                if params:
-                    cursor.execute(sql, params)
-                else:
-                    cursor.execute(sql)
-                for row in cursor:
-                    yield row
-            except Exception as e:
-                logging.error(f"Failed to fetch generator for SQL: '{sql}' with params {params}. Error: {e}")
-                raise
+            if params:
+                cursor.execute(sql, params)
+            else:
+                cursor.execute(sql)
+            return cursor.fetchall()

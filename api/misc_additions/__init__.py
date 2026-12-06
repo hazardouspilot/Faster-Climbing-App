@@ -1,252 +1,140 @@
-import logging
-import json
+# misc_additions/__init__.py
+#
+# GET:  reference data (companies, gyms, locations, grades, colours, modes,
+#       results, grade systems). Public: no secrets, and the frontend uses
+#       ?entity=mode as a cheap "wake the database" ping on page load.
+# POST: add a company, gym, location(s) or colour (requires login).
+
 import azure.functions as func
-import pymssql
+
+from shared.auth import get_username
 from shared.db_pymssql import AzureSQLDB
-import os
+from shared.responses import error, json_response, preflight, server_error, unauthorized
 
-allowed_origin = os.environ.get('ALLOWED_ORIGIN', '*')
-
-CORS_HEADERS = {
-    'Access-Control-Allow-Origin': allowed_origin,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS, GET',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Username'
+SIMPLE_QUERIES = {
+    "grade_system": "SELECT GradingSystem FROM GradeSystems",
+    "company": "SELECT CompanyName FROM Companys ORDER BY CompanyName",
+    "mode": "SELECT Mode_column FROM Modes ORDER BY Mode_column",
+    # Best result first ("Sent" at the top of the dropdown)
+    "result": "SELECT Result FROM Results ORDER BY ResultOrder DESC",
 }
 
+
 def main(req: func.HttpRequest) -> func.HttpResponse:
-    db = AzureSQLDB()
-    username = req.headers.get('x-username')
+    if req.method == "OPTIONS":
+        return preflight()
+    if req.method == "GET":
+        return _get(req)
+    if req.method == "POST":
+        if not get_username(req):
+            return unauthorized()
+        return _post(req)
+    return error("Method not allowed", 405)
 
-    if req.method == 'OPTIONS':
-        return func.HttpResponse("", status_code=200, headers=CORS_HEADERS)
 
-    if req.method == 'POST':
-        if not username:
-            return func.HttpResponse(
-                json.dumps({'error': 'Authentication required'}),
-                status_code=401,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-        )
+def _get(req):
+    entity = req.params.get("entity")
+    company = req.params.get("company")
+    suburb = req.params.get("suburb")
 
-        try:
-            req_body = req.get_json()
-            entity = req_body.get('entity')
-            data = req_body.get('data')
-            if entity == 'company':
-                sql = ("INSERT INTO Companys (CompanyName, BoulderGradeSystem, SportGradeSystem, PrimaryCountry) "
-                       "VALUES (%s, %s, %s, %s)")
-                db.execute(sql, (
-                    data.get('companyName'),
-                    data.get('boulderGradeSystem'),
-                    data.get('sportGradeSystem'),
-                    data.get('primaryCountry')
-                ))
-                return func.HttpResponse(
-                    json.dumps({'message': 'Company added'}),
-                    status_code=201,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            elif entity == 'gym':
-                sql = ("INSERT INTO Gyms (CompanyName, Suburb, City, Country) "
-                       "VALUES (%s, %s, %s, %s)")
-                db.execute(sql, (
-                    data.get('companyName'),
-                    data.get('suburb'),
-                    data.get('city'),
-                    data.get('country')
-                ))
-                return func.HttpResponse(
-                    json.dumps({'message': 'Gym added'}),
-                    status_code=201,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            elif entity == 'location':
-                company_name = req_body.get('companyName')
-                suburb = req_body.get('suburb')
-                locations = data if isinstance(data, list) else [data] #do I need to include type here somehow%s
-                sql = ("INSERT INTO Locations (CompanyName, Suburb, Location, Type) "
-                       "VALUES (%s, %s, %s, %s)")
-                inserted = 0
-                for loc in locations:
-                    db.execute(sql, (
-                        company_name,
-                        suburb,
-                        loc.get('location'),
-                        loc.get('type', 'not specified')
-                    ))
-                    inserted += 1
-                return func.HttpResponse(
-                    json.dumps({'message': f'{inserted} location(s) added'}),
-                    status_code=201,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            elif entity == 'colour':
-                sql = ("INSERT INTO Colours (CompanyName, Colour) VALUES (%s, %s)")
-                db.execute(sql, (
-                    data.get('companyName'),
-                    data.get('colour')
-                ))
-                return func.HttpResponse(
-                    json.dumps({'message': 'Colour added'}),
-                    status_code=201,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            else:
-                return func.HttpResponse(
-                    json.dumps({'error': 'Invalid entity type'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-        except Exception as e:
-            logging.error(f"Error adding entity: {str(e)}")
-            return func.HttpResponse(
-                json.dumps({'error': str(e)}),
-                status_code=500,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-    elif req.method == 'GET':
-        # Accept query param: entity=company/gym/location
-        entity = req.params.get('entity')
-        company = req.params.get('company')
-        suburb = req.params.get('suburb')
-        
-        results = []
-        if entity == 'climbtype_location':
-            if not (company and suburb):
-                return func.HttpResponse(
-                    json.dumps({'error': 'company and suburb are required for climbtype_location'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            sql = "SELECT DISTINCT Type as ClimbType FROM Locations WHERE CompanyName=%s AND Suburb=%s ORDER BY Type"
-            climbtypes = db.fetch_all(sql, (company, suburb))
-            sql2 = "SELECT Location, Type as ClimbType FROM Locations WHERE CompanyName=%s AND Suburb=%s ORDER BY Location"
-            locations = db.fetch_all(sql2, (company, suburb))
-            return func.HttpResponse(
-                json.dumps({'climbtypes': climbtypes, 'locations': locations}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        elif entity == 'grade_system':
-            sql = "SELECT GradingSystem FROM GradeSystems"
-            results = db.fetch_all(sql)
-        elif entity == 'company':
-            sql = "SELECT CompanyName FROM Companys ORDER BY CompanyName"
-            results = db.fetch_all(sql)
-        elif entity == 'gym':
+    try:
+        db = AzureSQLDB()
+
+        if entity in SIMPLE_QUERIES:
+            return json_response({"results": db.fetch_all(SIMPLE_QUERIES[entity])})
+
+        if entity == "gym":
             if not company:
-                return func.HttpResponse(
-                    json.dumps({'error': 'company is required for gyms'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            sql = "SELECT Suburb FROM Gyms WHERE CompanyName=%s ORDER BY Suburb"
-            results = db.fetch_all(sql, (company,))
-        elif entity == 'location':
+                return error("company is required for gyms", 400)
+            rows = db.fetch_all("SELECT Suburb FROM Gyms WHERE CompanyName = %s ORDER BY Suburb", (company,))
+            return json_response({"results": rows})
+
+        if entity in ("location", "climbtype_location"):
             if not (company and suburb):
-                return func.HttpResponse(
-                    json.dumps({'error': 'company and suburb are required for locations'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            sql = "SELECT Location, Type as ClimbType FROM Locations WHERE CompanyName=%s AND Suburb=%s ORDER BY Location"
-            results = db.fetch_all(sql, (company, suburb))
-        elif entity == 'grades':
-            # Requires: company, suburb, climbType
-            if not (company and suburb and req.params.get('climbType')):
-                return func.HttpResponse(
-                    json.dumps({'error': 'company, suburb, and climbType are required for grades'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            climb_type = req.params.get('climbType')
-            # Determine grading system
-            if climb_type.lower() == 'boulder':
-                sql_gs = "SELECT BoulderGradeSystem FROM Companys WHERE CompanyName=%s"
-                gs_row = db.fetch_all(sql_gs, (company,))
-                grading_system = gs_row[0]['BoulderGradeSystem'] if gs_row else None
-            else:
-                sql_gs = "SELECT SportGradeSystem FROM Companys WHERE CompanyName=%s"
-                gs_row = db.fetch_all(sql_gs, (company,))
-                grading_system = gs_row[0]['SportGradeSystem'] if gs_row else None
-            if not grading_system:
-                return func.HttpResponse(
-                    json.dumps({'error': f'Could not determine grading system for company {company} and type {climb_type}'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            sql = "SELECT Grade, GradeOrder FROM Grades WHERE GradingSystem=%s ORDER BY GradeOrder"
-            results = db.fetch_all(sql, (grading_system,))
-            return func.HttpResponse(
-                json.dumps({'results': results}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
+                return error("company and suburb are required", 400)
+            locations = db.fetch_all(
+                "SELECT Location, Type AS ClimbType FROM Locations "
+                "WHERE CompanyName = %s AND Suburb = %s ORDER BY Location",
+                (company, suburb),
             )
-        elif entity == 'colours':
-            # Requires: company
+            if entity == "location":
+                return json_response({"results": locations})
+            climbtypes = db.fetch_all(
+                "SELECT DISTINCT Type AS ClimbType FROM Locations "
+                "WHERE CompanyName = %s AND Suburb = %s ORDER BY Type",
+                (company, suburb),
+            )
+            return json_response({"climbtypes": climbtypes, "locations": locations})
+
+        if entity == "grades":
+            climb_type = req.params.get("climbType")
+            if not (company and suburb and climb_type):
+                return error("company, suburb and climbType are required for grades", 400)
+            column = "BoulderGradeSystem" if climb_type.lower() == "boulder" else "SportGradeSystem"
+            gs = db.fetch_all(f"SELECT {column} AS GS FROM Companys WHERE CompanyName = %s", (company,))
+            if not gs or not gs[0]["GS"]:
+                return error(f"Could not determine grading system for {company} / {climb_type}", 400)
+            rows = db.fetch_all(
+                "SELECT Grade, GradeOrder FROM Grades WHERE GradingSystem = %s ORDER BY GradeOrder",
+                (gs[0]["GS"],),
+            )
+            return json_response({"results": rows})
+
+        if entity == "colours":
             if not company:
-                return func.HttpResponse(
-                    json.dumps({'error': 'company is required for colours'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
+                return error("company is required for colours", 400)
+            rows = db.fetch_all("SELECT Colour FROM Colours WHERE CompanyName = %s ORDER BY Colour", (company,))
+            return json_response({"results": rows})
+
+        return error("Invalid or missing entity parameter", 400)
+    except Exception:
+        return server_error(f"Error fetching reference data (entity={entity})")
+
+
+def _post(req):
+    try:
+        body = req.get_json()
+    except ValueError:
+        return error("Invalid JSON body", 400)
+
+    entity = body.get("entity")
+    data = body.get("data") or {}
+    try:
+        db = AzureSQLDB()
+
+        if entity == "company":
+            db.execute(
+                "INSERT INTO Companys (CompanyName, BoulderGradeSystem, SportGradeSystem, PrimaryCountry) "
+                "VALUES (%s, %s, %s, %s)",
+                (data.get("companyName"), data.get("boulderGradeSystem"),
+                 data.get("sportGradeSystem"), data.get("primaryCountry")),
+            )
+            return json_response({"message": "Company added"}, 201)
+
+        if entity == "gym":
+            db.execute(
+                "INSERT INTO Gyms (CompanyName, Suburb, City, Country) VALUES (%s, %s, %s, %s)",
+                (data.get("companyName"), data.get("suburb"), data.get("city"), data.get("country")),
+            )
+            return json_response({"message": "Gym added"}, 201)
+
+        if entity == "location":
+            locations = data if isinstance(data, list) else [data]
+            for loc in locations:
+                db.execute(
+                    "INSERT INTO Locations (CompanyName, Suburb, Location, Type) VALUES (%s, %s, %s, %s)",
+                    (body.get("companyName"), body.get("suburb"),
+                     loc.get("location"), loc.get("type", "not specified")),
                 )
-            sql = "SELECT Colour FROM Colours WHERE CompanyName=%s ORDER BY Colour"
-            results = db.fetch_all(sql, (company,))
-            return func.HttpResponse(
-                json.dumps({'results': results}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
+            return json_response({"message": f"{len(locations)} location(s) added"}, 201)
+
+        if entity == "colour":
+            db.execute(
+                "INSERT INTO Colours (CompanyName, Colour) VALUES (%s, %s)",
+                (data.get("companyName"), data.get("colour")),
             )
-        elif entity == 'mode':
-            sql = "SELECT Mode_column FROM Modes ORDER BY Mode_column"
-            results = db.fetch_all(sql)
-            return func.HttpResponse(
-                json.dumps({'results': results}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        elif entity == 'result':
-            sql = "SELECT Result FROM Results ORDER BY Result"
-            results = db.fetch_all(sql)
-            return func.HttpResponse(
-                json.dumps({'results': results}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        else:
-            return func.HttpResponse(
-                json.dumps({'error': 'Invalid or missing entity parameter'}),
-                status_code=400,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        return func.HttpResponse(
-            json.dumps({'results': results}),
-            status_code=200,
-            mimetype='application/json',
-            headers=CORS_HEADERS
-        )
-    return func.HttpResponse(
-        json.dumps({'error': 'Method not allowed'}),
-        status_code=405,
-        mimetype='application/json',
-        headers=CORS_HEADERS
-    )
+            return json_response({"message": "Colour added"}, 201)
+
+        return error("Invalid entity type", 400)
+    except Exception:
+        return server_error(f"Error adding {entity}")

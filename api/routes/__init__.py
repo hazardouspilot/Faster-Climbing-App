@@ -1,162 +1,118 @@
-import logging
-import json
+# routes/__init__.py
+#
+# GET:  current (non-archived) routes at a location.
+# POST: action = "add" | "archive" | "archive_location" (wall reset).
+
+import datetime
+
 import azure.functions as func
-import pymssql
+
+from shared.auth import get_username
 from shared.db_pymssql import AzureSQLDB
-import os
+from shared.responses import error, json_response, preflight, server_error, unauthorized
 
-allowed_origin = os.environ.get('ALLOWED_ORIGIN', '*')
+ROUTES_SQL = (
+    "SELECT RID, CreationDate, CompanyName, Suburb, Location, GradingSystem, Grade, "
+    "Type_column, Colour, NumberHolds "
+    "FROM Routes WHERE Existing = 1 AND CompanyName = %s AND Suburb = %s AND Location = %s "
+    "AND Type_column = %s"
+)
 
-CORS_HEADERS = {
-    'Access-Control-Allow-Origin': allowed_origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Username'
-}
 
 def main(req: func.HttpRequest) -> func.HttpResponse:
-    db = AzureSQLDB()
+    if req.method == "OPTIONS":
+        return preflight()
 
-    # Simple auth: require X-Username header
-    username = req.headers.get('x-username')
+    if not get_username(req):
+        return unauthorized()
 
-    if req.method == 'OPTIONS':
-        return func.HttpResponse("", status_code=200, headers=CORS_HEADERS)
+    if req.method == "GET":
+        return _list_routes(req)
+    if req.method == "POST":
+        return _modify_routes(req)
+    return error("Method not allowed", 405)
 
-    if req.method == 'GET':
-        # Query params: company, suburb, location, type_column
-        company = req.params.get('company')
-        suburb = req.params.get('suburb')
-        location = req.params.get('location')
-        type_column = req.params.get('type_column')
-        # Only show non-archived (Existing=1)
-        sql = ("SELECT RID, CreationDate, CompanyName, Suburb, Location, GradingSystem, Grade, Type_column, Colour, NumberHolds "
-               "FROM Routes WHERE Existing=1 AND CompanyName=%s AND Suburb=%s AND Location=%s AND Type_column=%s")
-        try:
-            routes = db.fetch_all(sql, (company, suburb, location, type_column))
-            # Convert date objects to string for JSON serialization
+
+def _list_routes(req):
+    params = [req.params.get(k) for k in ("company", "suburb", "location", "type_column")]
+    if not all(params):
+        return error("company, suburb, location and type_column are required", 400)
+    try:
+        return json_response({"routes": AzureSQLDB().fetch_all(ROUTES_SQL, tuple(params))})
+    except Exception:
+        return server_error("Error fetching routes")
+
+
+def _grading_system(db, company_name, type_column):
+    column = "BoulderGradeSystem" if (type_column or "").lower() == "boulder" else "SportGradeSystem"
+    rows = db.fetch_all(f"SELECT {column} AS GS FROM Companys WHERE CompanyName = %s", (company_name,))
+    return rows[0]["GS"] if rows else None
+
+
+def _modify_routes(req):
+    try:
+        body = req.get_json()
+    except ValueError:
+        return error("Invalid JSON body", 400)
+
+    action = (body.get("action") or "").lower()
+    try:
+        db = AzureSQLDB()
+
+        if action == "archive":
+            rid = body.get("rid")
+            if not rid:
+                return error("RID is required to archive a route", 400)
+            db.execute("UPDATE Routes SET Existing = 0 WHERE RID = %s", (rid,))
+            return json_response({"message": f"Route {rid} archived"})
+
+        if action == "archive_location":
+            # Wall reset: archive every current route at one location in one go.
+            keys = ("company", "suburb", "location", "type_column")
+            values = [body.get(k) for k in keys]
+            if not all(values):
+                return error("company, suburb, location and type_column are required", 400)
+            count = db.execute(
+                "UPDATE Routes SET Existing = 0 WHERE Existing = 1 AND CompanyName = %s "
+                "AND Suburb = %s AND Location = %s AND Type_column = %s",
+                tuple(values),
+            )
+            return json_response({"message": f"{count} route(s) archived", "archived": count})
+
+        if action == "add":
+            routes = body.get("routes") or ([body["route"]] if body.get("route") else None)
+            if not routes or not isinstance(routes, list):
+                return error("No routes provided", 400)
+
+            today = datetime.date.today().isoformat()
+            inserted = 0
             for route in routes:
-                if 'CreationDate' in route and route['CreationDate'] is not None:
-                    route['CreationDate'] = str(route['CreationDate'])
-            return func.HttpResponse(
-                json.dumps({'routes': routes}),
-                status_code=200,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        except Exception as e:
-            logging.error(f"Error fetching routes: {str(e)}")
-            return func.HttpResponse(
-                json.dumps({'error': str(e)}),
-                status_code=500,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-
-    if req.method == 'POST':
-        username = req.headers.get('x-username')
-        if not username:
-            return func.HttpResponse(
-                json.dumps({'error': 'Authentication required'}),
-                status_code=401,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
-        try:
-            req_body = req.get_json()
-            action = req_body.get('action', '').lower()
-            if action == 'archive':
-                # Archive a route: set Existing = 0 for the given RID
-                rid = req_body.get('rid')
-                if not rid:
-                    return func.HttpResponse(
-                        json.dumps({'error': 'RID is required to archive a route'}),
-                        status_code=400,
-                        mimetype='application/json',
-                        headers=CORS_HEADERS
+                company_name = route.get("companyName")
+                type_col = route.get("type_column")
+                grading_system = _grading_system(db, company_name, type_col)
+                if not grading_system:
+                    return error(
+                        f"Could not determine grading system for {company_name} / {type_col}", 400
                     )
-                sql = "UPDATE Routes SET Existing=0 WHERE RID=%s"
-                db.execute(sql, (rid,))
-                return func.HttpResponse(
-                    json.dumps({'message': f'Route {rid} archived successfully'}),
-                    status_code=200,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-            elif action == 'add':
-                # Add one or multiple new routes
-                routes = req_body.get('routes')
-                if not routes:
-                    # Support single route as dict
-                    single_route = req_body.get('route')
-                    if single_route:
-                        routes = [single_route]
-                if not routes or not isinstance(routes, list):
-                    return func.HttpResponse(
-                        json.dumps({'error': 'No routes provided'}),
-                        status_code=400,
-                        mimetype='application/json',
-                        headers=CORS_HEADERS
-                    )
-                # Prepare SQL for inserting with GradingSystem
-                sql = ("INSERT INTO Routes (CreationDate, CompanyName, Suburb, Location, GradingSystem, Grade, Type_column, Colour, NumberHolds, Existing) "
-                       "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1)")
-                inserted = 0
-                for route in routes:
-                    # Infer GradingSystem from Company and type_column
-                    company_name = route.get('companyName')
-                    type_col = route.get('type_column')
-                    if type_col and type_col.lower() == 'boulder':
-                        sql_gs = "SELECT BoulderGradeSystem FROM Companys WHERE CompanyName=%s"
-                        gs_row = db.fetch_all(sql_gs, (company_name,))
-                        grading_system = gs_row[0]['BoulderGradeSystem'] if gs_row else None
-                    else:
-                        sql_gs = "SELECT SportGradeSystem FROM Companys WHERE CompanyName=%s"
-                        gs_row = db.fetch_all(sql_gs, (company_name,))
-                        grading_system = gs_row[0]['SportGradeSystem'] if gs_row else None
-                    if not grading_system:
-                        return func.HttpResponse(
-                            json.dumps({'error': f'Could not determine grading system for company {company_name} and type {type_col}'}),
-                            status_code=400,
-                            mimetype='application/json',
-                            headers=CORS_HEADERS
-                        )
-                    db.execute(sql, (
-                        route.get('creationDate'),
+                db.execute(
+                    "INSERT INTO Routes (CreationDate, CompanyName, Suburb, Location, GradingSystem, "
+                    "Grade, Type_column, Colour, NumberHolds, Existing) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1)",
+                    (
+                        route.get("creationDate") or today,
                         company_name,
-                        route.get('suburb'),
-                        route.get('location'),
+                        route.get("suburb"),
+                        route.get("location"),
                         grading_system,
-                        route.get('grade'),
+                        route.get("grade"),
                         type_col,
-                        route.get('colour'),
-                        route.get('numberHolds', 0)
-                    ))
-                    inserted += 1
-                return func.HttpResponse(
-                    json.dumps({'message': f'{inserted} route(s) added successfully'}),
-                    status_code=201,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
+                        route.get("colour"),
+                        route.get("numberHolds") or 0,
+                    ),
                 )
-            else:
-                return func.HttpResponse(
-                    json.dumps({'error': 'Invalid action. Use "archive" or "add".'}),
-                    status_code=400,
-                    mimetype='application/json',
-                    headers=CORS_HEADERS
-                )
-        except Exception as e:
-            logging.error(f"Error in POST /routes: {str(e)}")
-            return func.HttpResponse(
-                json.dumps({'error': str(e)}),
-                status_code=500,
-                mimetype='application/json',
-                headers=CORS_HEADERS
-            )
+                inserted += 1
+            return json_response({"message": f"{inserted} route(s) added"}, 201)
 
-    return func.HttpResponse(
-        json.dumps({'error': 'Method not allowed'}),
-        status_code=405,
-        mimetype='application/json',
-        headers=CORS_HEADERS
-    )
+        return error('Invalid action. Use "add", "archive" or "archive_location".', 400)
+    except Exception:
+        return server_error(f"Error in POST /routes (action={action})")
