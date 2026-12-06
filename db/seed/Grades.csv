@@ -1,0 +1,184 @@
+﻿GradingSystem,Grade,GradeOrder
+Urban Climb Bouldering,Yellow,1
+Urban Climb Bouldering,Blue,2
+Urban Climb Bouldering,Purple,3
+Urban Climb Bouldering,Green,4
+Urban Climb Bouldering,Orange,5
+Urban Climb Bouldering,Red,6
+Urban Climb Bouldering,Black,7
+Urban Climb Bouldering,White,8
+Urban Climb Bouldering,Comp,0
+UK,HVD,1
+UK,MS,2
+UK,S,3
+UK,VS,4
+UK,HVS,5
+UK,E1 5b,6
+UK,E2 5c,7
+UK,E3 5c,8
+UK,E4 6a,9
+UK,E5 6b,10
+UK,E6 6b,11
+UK,E7 6c,12
+UK,E8 7a,13
+UK,E9 7b,14
+UK,E10 7c,15
+UIAA,I,1
+UIAA,II,2
+UIAA,III,3
+UIAA,IV,4
+UIAA,IV+,5
+UIAA,V-,6
+UIAA,V,7
+UIAA,V+,8
+UIAA,VI-,9
+UIAA,VI,10
+UIAA,VI+,11
+UIAA,VII-,12
+UIAA,VII,13
+UIAA,VII+,14
+UIAA,VIII-,15
+UIAA,VIII,16
+UIAA,VIII+,17
+UIAA,IX-,18
+UIAA,IX,19
+UIAA,IX+,20
+UIAA,X-,21
+UIAA,x,22
+UIAA,X+,23
+UIAA,XI-,24
+UIAA,XI,25
+UIAA,XI+,26
+UIAA,XII-,27
+UIAA,XII,28
+UIAA,XII+,29
+French,1,1
+French,2,2
+French,3,3
+French,4a,4
+French,4b,5
+French,4c,6
+French,5a,7
+French,5b,8
+French,5c,9
+French,6a,10
+French,6a+,11
+French,6b,12
+French,6b+,13
+French,6c,14
+French,6c+,15
+French,7a,16
+French,7a+,17
+French,7b,18
+French,7b+,19
+French,7c,20
+French,7c+,21
+French,8a,22
+French,8a+,23
+French,8b,24
+French,8b+,25
+French,8c,26
+French,8c+,27
+French,9a,28
+French,9a+,29
+French,9b,30
+French,9b+,31
+French,9c,32
+Font.,3,1
+Font.,3+,2
+Font.,4,3
+Font.,4+,4
+Font.,5,5
+Font.,5+,6
+Font.,6a,7
+Font.,6a+,8
+Font.,6b/c,9
+Font.,6b+,10
+Font.,6c,11
+Font.,6c+,12
+Font.,7a,13
+Font.,7a+,14
+Font.,7b,15
+Font.,7b+,16
+Font.,7c,17
+Font.,7c+,18
+Font.,8a+,19
+Bouldering: Hueco,VB,1
+Bouldering: Hueco,V0-,2
+Bouldering: Hueco,V0,3
+Bouldering: Hueco,V0+,4
+Bouldering: Hueco,V1,5
+Bouldering: Hueco,V2,6
+Bouldering: Hueco,V3,7
+Bouldering: Hueco,V4,8
+Bouldering: Hueco,V5,9
+Bouldering: Hueco,V6,10
+Bouldering: Hueco,V7,11
+Bouldering: Hueco,V8,12
+Bouldering: Hueco,V9,13
+Bouldering: Hueco,V10,14
+Bouldering: Hueco,V11,15
+Bouldering: Hueco,V12,16
+Bouldering: Hueco,V13,17
+Australia,ungraded,0
+Australia,8,1
+Australia,9,2
+Australia,10,3
+Australia,11,4
+Australia,12,5
+Australia,13,6
+Australia,14,7
+Australia,15,8
+Australia,16,9
+Australia,17,10
+Australia,18,11
+Australia,19,12
+Australia,20,13
+Australia,21,14
+Australia,22,15
+Australia,23,16
+Australia,24,17
+Australia,25,18
+Australia,26,19
+Australia,27,20
+Australia,28,21
+Australia,29,22
+Australia,30,23
+Australia,31,24
+Australia,32,25
+Australia,33,26
+Australia,34,27
+Australia,35,28
+American YDS,3,1
+American YDS,4,2
+American YDS,5,3
+American YDS,5.1,4
+American YDS,5.2,5
+American YDS,5.3,6
+American YDS,5.4,7
+American YDS,5.5,8
+American YDS,5.6,9
+American YDS,5.7,10
+American YDS,5.8,11
+American YDS,5.9,12
+American YDS,5.10a,13
+American YDS,5.10b,14
+American YDS,5.10c,15
+American YDS,5.10d,16
+American YDS,5.11a,17
+American YDS,5.11b,18
+American YDS,5.11c,19
+American YDS,5.11d,20
+American YDS,5.12a,21
+American YDS,5.12b,22
+American YDS,5.12c,23
+American YDS,5.12d,24
+American YDS,5.13a,25
+American YDS,5.13b,26
+American YDS,5.13c,27
+American YDS,5.13d,28
+American YDS,5.14a,29
+American YDS,5.14b,30
+American YDS,5.14c,31
+American YDS,5.14d,32
+American YDS,5.15,33
