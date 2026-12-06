@@ -1,61 +1,88 @@
-import React, { useState, useEffect, useRef } from "react";
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import AddAttemptModal from "./AddAttemptModal";
-import styles from '../RoutesByLocation.module.css';
+import styles from "../RoutesByLocation.module.css";
+import { api } from "../api";
+
+// ---------------------------------------------------------------------------
+// Remembered selection: opens straight to your last gym / type / wall.
+// First-ever visit defaults to Urban Climb Blackburn.
+// ---------------------------------------------------------------------------
+const SELECTION_KEY = "climbSelection";
+const LAST_MODE_KEY = "lastMode";
+const DEFAULT_SELECTION = { company: "Urban Climb", suburb: "Blackburn" };
+
+function loadSelection() {
+  try {
+    return JSON.parse(localStorage.getItem(SELECTION_KEY)) || DEFAULT_SELECTION;
+  } catch {
+    return DEFAULT_SELECTION;
+  }
+}
+
+function readLocal(key) {
+  try {
+    return localStorage.getItem(key) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeLocal(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable (private mode) - not fatal */
+  }
+}
 
 // Format date as D-MMM (e.g. 6-Jun, 15-Dec)
 function formatDateShort(dateStr) {
-  if (!dateStr) return '';
+  if (!dateStr) return "";
   const d = new Date(dateStr);
   if (isNaN(d)) return dateStr;
-  return `${d.getDate()}-${d.toLocaleString('en-US', { month: 'short' })}`;
+  return `${d.getDate()}-${d.toLocaleString("en-US", { month: "short" })}`;
 }
-// Format time as HH:MM (e.g. 21:46, 9:45)
+// Format time as HH:MM
 function formatTimeShort(timeStr) {
-  if (!timeStr) return '';
-  // Handles both 'HH:MM:SS' and 'HH:MM' and possibly with date prefix
+  if (!timeStr) return "";
   const match = timeStr.match(/(\d{1,2}):(\d{2})/);
   return match ? `${match[1]}:${match[2]}` : timeStr;
 }
-
-// Combine date and time into 'D-MMM HH:MM' format
 function formatDatetime(dateStr, timeStr) {
-  if (!dateStr && !timeStr) return '';
-  const datePart = formatDateShort(dateStr);
-  const timePart = formatTimeShort(timeStr);
-  return `${datePart} ${timePart}`.trim();
+  if (!dateStr && !timeStr) return "";
+  return `${formatDateShort(dateStr)} ${formatTimeShort(timeStr)}`.trim();
 }
 
+// Per-route summary of the user's attempts at this wall: count + whether sent.
+function summariseAttempts(attempts) {
+  const byRoute = {};
+  attempts.forEach((a) => {
+    const s = byRoute[a.RID] || { count: 0, sent: false };
+    s.count += 1;
+    if (a.Result === "Sent") s.sent = true;
+    byRoute[a.RID] = s;
+  });
+  return byRoute;
+}
 
-const ProjectsDashboard = ({ username, company, suburb, climbType }) => {
+const ProjectsDashboard = ({ company, suburb, climbType, refreshKey }) => {
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (username && company && suburb && climbType) {
-      setLoading(true);
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/attempts?dashboard=projects&username=${encodeURIComponent(
-          username
-        )}&company=${encodeURIComponent(company)}&suburb=${encodeURIComponent(
-          suburb
-        )}&type_column=${encodeURIComponent(climbType)}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          setProjects(data.projects || []);
-          setLoading(false);
-        })
-        .catch(() => {
-          setProjects([]);
-          setLoading(false);
-        });
-    } else {
+    if (!(company && suburb && climbType)) {
       setProjects([]);
+      return;
     }
-  }, [username, company, suburb, climbType]);
+    setLoading(true);
+    api("attempts", { params: { dashboard: "projects", company, suburb, type_column: climbType } })
+      .then((data) => setProjects(data.projects || []))
+      .catch(() => setProjects([]))
+      .finally(() => setLoading(false));
+  }, [company, suburb, climbType, refreshKey]);
 
-  if (!username || !company || !suburb || !climbType) {
+  if (!(company && suburb && climbType)) {
     return (
       <div style={{ margin: 24 }}>
         <h3>Projects</h3>
@@ -79,8 +106,8 @@ const ProjectsDashboard = ({ username, company, suburb, climbType }) => {
               <th>Loc</th>
               <th>Mode</th>
               <th>Att</th>
-              <th>Last Attempt</th>
-              <th>Best Result</th>
+              <th>Last</th>
+              <th>Best</th>
             </tr>
           </thead>
           <tbody>
@@ -102,18 +129,12 @@ const ProjectsDashboard = ({ username, company, suburb, climbType }) => {
   );
 };
 
-function AddRouteModal({
-  open,
-  onClose,
-  onSubmit,
-  grades,
-  colors,
-  loading,
-  error,
-}) {
+// Stays open after "Add + next" so a freshly reset wall can be entered quickly.
+function AddRouteModal({ open, onClose, onSubmit, grades, colors, loading, error, climbType, location }) {
   const [grade, setGrade] = useState("");
   const [color, setColor] = useState("");
   const [numberHolds, setNumberHolds] = useState("");
+  const [addedCount, setAddedCount] = useState(0);
   const initialFocus = useRef(null);
 
   useEffect(() => {
@@ -121,52 +142,60 @@ function AddRouteModal({
       setGrade("");
       setColor("");
       setNumberHolds("");
+      setAddedCount(0);
       if (initialFocus.current) initialFocus.current.focus();
     }
   }, [open]);
 
   if (!open) return null;
+
+  const submit = async (keepOpen) => {
+    if (!grade || !color) return;
+    const ok = await onSubmit({ grade, color, numberHolds }, keepOpen);
+    if (ok && keepOpen) {
+      setAddedCount((n) => n + 1);
+      setGrade("");
+      setColor("");
+      setNumberHolds("");
+      if (initialFocus.current) initialFocus.current.focus();
+    }
+  };
+
   return (
     <div
       style={{
         position: "fixed",
-        top: 0,
-        left: 0,
-        width: "100vw",
-        height: "100vh",
+        inset: 0,
         background: "rgba(0,0,0,0.4)",
         zIndex: 1000,
+        overflowY: "auto",
       }}
     >
       <div
         style={{
           background: "#fff",
-          maxWidth: 400,
-          margin: "80px auto",
-          padding: 24,
+          width: "min(420px, 94vw)",
+          margin: "6vh auto",
+          padding: 20,
           borderRadius: 8,
           boxShadow: "0 2px 12px #0002",
         }}
       >
-        <h3>Add New Route</h3>
+        <h3>Add route{location ? ` to wall ${location}` : ""}</h3>
+        {addedCount > 0 && (
+          <div style={{ color: "#1e8449", marginBottom: 8 }}>{addedCount} added. Next one:</div>
+        )}
         {error && <div style={{ color: "red", marginBottom: 8 }}>{error}</div>}
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit({ grade, color, numberHolds });
+            submit(false);
           }}
         >
           <div style={{ marginBottom: 12 }}>
             <label>
-              Grade:
-              <br />
-              <select
-                ref={initialFocus}
-                value={grade}
-                onChange={(e) => setGrade(e.target.value)}
-                required
-                style={{ width: "100%" }}
-              >
+              Grade
+              <select ref={initialFocus} value={grade} onChange={(e) => setGrade(e.target.value)} required style={{ width: "100%" }}>
                 <option value="">Select Grade</option>
                 {grades.map((g) => (
                   <option key={g.Grade} value={g.Grade}>
@@ -178,14 +207,8 @@ function AddRouteModal({
           </div>
           <div style={{ marginBottom: 12 }}>
             <label>
-              Colour:
-              <br />
-              <select
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-                required
-                style={{ width: "100%" }}
-              >
+              Colour
+              <select value={color} onChange={(e) => setColor(e.target.value)} required style={{ width: "100%" }}>
                 <option value="">Select Colour</option>
                 {colors.map((c) => (
                   <option key={c.Colour} value={c.Colour}>
@@ -195,28 +218,23 @@ function AddRouteModal({
               </select>
             </label>
           </div>
-          {/* Show Number of Holds if Boulder */}
-          {grades.length > 0 && colors.length > 0 && (
+          {climbType === "Boulder" && (
             <div style={{ marginBottom: 12 }}>
               <label>
-                Number of Holds (Boulder only):
-                <br />
-                <input
-                  type="number"
-                  min="0"
-                  value={numberHolds}
-                  onChange={(e) => setNumberHolds(e.target.value)}
-                  style={{ width: "100%" }}
-                />
+                Number of holds (optional)
+                <input type="number" min="0" value={numberHolds} onChange={(e) => setNumberHolds(e.target.value)} />
               </label>
             </div>
           )}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" onClick={onClose}>
-              Cancel
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" onClick={onClose} style={{ background: "#95a5a6" }}>
+              Done
+            </button>
+            <button type="button" disabled={loading} onClick={() => submit(true)}>
+              {loading ? "Adding..." : "Add + next"}
             </button>
             <button type="submit" disabled={loading}>
-              {loading ? "Adding..." : "Add Route"}
+              {loading ? "Adding..." : "Add & close"}
             </button>
           </div>
         </form>
@@ -227,106 +245,68 @@ function AddRouteModal({
 
 function RoutesByLocation({ username }) {
   const navigate = useNavigate();
+  const restoreRef = useRef(loadSelection()); // pending selection to restore, cleared once applied
+
   const [company, setCompany] = useState("");
   const [suburb, setSuburb] = useState("");
   const [climbType, setClimbType] = useState("");
   const [climbTypes, setClimbTypes] = useState([]);
   const [location, setLocation] = useState("");
   const [locations, setLocations] = useState([]);
-  const [typeColumn, setTypeColumn] = useState("Sport");
   const [routes, setRoutes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [companies, setCompanies] = useState([]);
   const [gyms, setGyms] = useState([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = () => setRefreshKey((k) => k + 1);
+
   const [attemptModalOpen, setAttemptModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
-  const [nextAttemptNo, setNextAttemptNo] = useState(1);
+  const [attemptSaving, setAttemptSaving] = useState(false);
+  const [attemptError, setAttemptError] = useState("");
+  const [lastMode, setLastMode] = useState(() => readLocal(LAST_MODE_KEY));
+
   const [userAttempts, setUserAttempts] = useState([]);
-  const [, setAttemptsLoading] = useState(false);
   const [sortedAttempts, setSortedAttempts] = useState([]);
-  // Sorting state for All Attempts Sorted by Difficulty
-  const [sortBy, setSortBy] = useState('Grade');
-  const [sortDirection, setSortDirection] = useState('desc'); // 'asc' or 'desc'
+  const [sortBy, setSortBy] = useState("Grade");
+  const [sortDirection, setSortDirection] = useState("desc");
 
-  // Helper for sorting
-  function handleSort(column) {
-    if (sortBy === column) {
-      setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortBy(column);
-      setSortDirection('asc');
-    }
-  }
-
-  function renderSortIcon(column) {
-    if (sortBy !== column) return null;
-    return sortDirection === 'asc' ? '▲' : '▼';
-  }
-
-  function getSortedAttempts() {
-    const attempts = [...sortedAttempts];
-    return attempts.sort((a, b) => {
-      let valA, valB;
-      switch (sortBy) {
-        case 'Grade':
-          valA = a.GradeOrder ?? a.Grade;
-          valB = b.GradeOrder ?? b.Grade;
-          break;
-        case 'Mode_column':
-          valA = a.Mode_column || '';
-          valB = b.Mode_column || '';
-          break;
-        case 'Result':
-          valA = a.ResultOrder ?? 0;
-          valB = b.ResultOrder ?? 0;
-          break;
-        case 'Datetime': {
-          // Combine date and time for sorting
-          const dateA = new Date(`${a.Date_column}T${a.Time_column || '00:00'}`);
-          const dateB = new Date(`${b.Date_column}T${b.Time_column || '00:00'}`);
-          valA = dateA;
-          valB = dateB;
-          break;
-        }
-        default:
-          valA = a[sortBy] || '';
-          valB = b[sortBy] || '';
-      }
-      if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
-      if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }
   const [addRouteOpen, setAddRouteOpen] = useState(false);
   const [grades, setGrades] = useState([]);
   const [colors, setColors] = useState([]);
   const [addRouteLoading, setAddRouteLoading] = useState(false);
   const [addRouteError, setAddRouteError] = useState("");
 
-  // Fetch companies on mount
-  useEffect(() => {
-    console.log("Fetching companies with username:", username);
-    fetch(
-      "https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=company",
-      // `${process.env.REACT_APP_API_URL}/misc_additions?entity=company`,
-      {
-        //http://localhost:7071/api/misc_additions?entity=company
-        headers: { "X-Username": username },
-      }
-    )
-      .then((res) => res.json())
-      .then((data) => {
-        console.log("Fetched companies data:", data);
-        setCompanies(data.results.map((r) => r.CompanyName));
-      })
-      .catch((err) => {
-        console.error("Error fetching companies:", err);
-        setCompanies([]);
-      });
-  }, [username]);
+  const flash = (message) => {
+    setNotice(message);
+    setTimeout(() => setNotice(""), 4000);
+  };
 
-  // Fetch gyms when company changes
+  // Remember the current selection (but not while a restore is still in progress)
+  useEffect(() => {
+    if (restoreRef.current || !company) return;
+    writeLocal(SELECTION_KEY, JSON.stringify({ company, suburb, climbType, location }));
+  }, [company, suburb, climbType, location]);
+
+  // Companies on mount
+  useEffect(() => {
+    api("misc_additions", { params: { entity: "company" } })
+      .then((data) => {
+        const names = data.results.map((r) => r.CompanyName);
+        setCompanies(names);
+        const pending = restoreRef.current;
+        if (pending && names.includes(pending.company)) setCompany(pending.company);
+        else restoreRef.current = null;
+      })
+      .catch(() => {
+        setCompanies([]);
+        restoreRef.current = null;
+      });
+  }, []);
+
+  // Gyms when company changes
   useEffect(() => {
     setSuburb("");
     setGyms([]);
@@ -334,305 +314,276 @@ function RoutesByLocation({ username }) {
     setClimbTypes([]);
     setLocation("");
     setLocations([]);
-    if (company) {
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=gym&company=${encodeURIComponent(
-          company
-        )}`
-        // `${process.env.REACT_APP_API_URL}/misc_additions?entity=gym&company=${encodeURIComponent(
-        //   company
-        // )}`
-      ) // http://localhost:7071/api/misc_additions?entity=gym&company=${encodeURIComponent(company)}
-        .then((res) => res.json())
-        .then((data) => setGyms(data.results.map((r) => r.Suburb)))
-        .catch(() => setGyms([]));
-    }
+    if (!company) return;
+    api("misc_additions", { params: { entity: "gym", company } })
+      .then((data) => {
+        const suburbs = data.results.map((r) => r.Suburb);
+        setGyms(suburbs);
+        const pending = restoreRef.current;
+        if (pending && pending.company === company && suburbs.includes(pending.suburb)) setSuburb(pending.suburb);
+        else restoreRef.current = null;
+      })
+      .catch(() => {
+        setGyms([]);
+        restoreRef.current = null;
+      });
   }, [company]);
 
-  // Fetch climb types and locations when suburb changes
+  // Climb types + locations when gym changes
   useEffect(() => {
     setClimbType("");
     setClimbTypes([]);
     setLocation("");
     setLocations([]);
-    if (company && suburb) {
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=climbtype_location&company=${encodeURIComponent(
-          company
-        )}&suburb=${encodeURIComponent(suburb)}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          const types = data.climbtypes.map((t) => t.ClimbType);
-          setClimbTypes(types);
-          setLocations(
-            data.locations.map((l) => ({
-              name: l.Location,
-              climbType: l.ClimbType,
-            }))
-          );
-          if (types.length === 1) {
-            setClimbType(types[0]);
+    if (!(company && suburb)) return;
+    api("misc_additions", { params: { entity: "climbtype_location", company, suburb } })
+      .then((data) => {
+        const types = data.climbtypes.map((t) => t.ClimbType);
+        const locs = data.locations.map((l) => ({ name: l.Location, climbType: l.ClimbType }));
+        setClimbTypes(types);
+        setLocations(locs);
+
+        const pending = restoreRef.current;
+        restoreRef.current = null;
+        if (pending && pending.suburb === suburb && types.includes(pending.climbType)) {
+          setClimbType(pending.climbType);
+          if (locs.some((l) => l.name === pending.location && l.climbType === pending.climbType)) {
+            setLocation(pending.location);
           }
-        })
-        .catch(() => {
-          setClimbTypes([]);
-          setLocations([]);
-        });
-    }
+        } else if (types.length === 1) {
+          setClimbType(types[0]);
+        }
+      })
+      .catch(() => {
+        setClimbTypes([]);
+        setLocations([]);
+        restoreRef.current = null;
+      });
   }, [company, suburb]);
 
-  // Fetch attempts for all current routes at location for this user
-  useEffect(() => {
-    if (company && suburb && location && climbType && username) {
-      setAttemptsLoading(true);
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/attempts?username=${encodeURIComponent(
-          username
-        )}&company=${encodeURIComponent(company)}&suburb=${encodeURIComponent(
-          suburb
-        )}&location=${encodeURIComponent(
-          location
-        )}&type_column=${encodeURIComponent(climbType)}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          setUserAttempts(data.attempts || []);
-          setAttemptsLoading(false);
-        })
-        .catch(() => {
-          setUserAttempts([]);
-          setAttemptsLoading(false);
-        });
-    } else {
-      setUserAttempts([]);
+  // Routes at the selected wall (auto-loads; no "Fetch" button needed)
+  const fetchRoutes = useCallback(async () => {
+    if (!(company && suburb && climbType && location)) {
+      setRoutes([]);
+      return;
     }
-  }, [company, suburb, location, climbType, username]);
-
-  // Fetch all sorted attempts for dashboard display at the bottom (all locations)
-  useEffect(() => {
-    if (company && suburb && climbType && username) {
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/attempts?dashboard=all_attempts_sorted&username=${encodeURIComponent(
-          username
-        )}&company=${encodeURIComponent(company)}&suburb=${encodeURIComponent(
-          suburb
-        )}&type_column=${encodeURIComponent(climbType)}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          setSortedAttempts(data.sorted_attempts || []);
-        })
-        .catch(() => {
-          setSortedAttempts([]);
-        });
-    } else {
-      setSortedAttempts([]);
-    }
-  }, [company, suburb, climbType, username]);
-
-  // Fetch grades/colors when addRouteOpen is triggered
-  useEffect(() => {
-    if (addRouteOpen && company && suburb && climbType) {
-      setAddRouteError("");
-      setGrades([]);
-      setColors([]);
-      // Fetch grades - URL changed from http://localhost:7071/api/misc_additions?entity=grades
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=grades&company=${encodeURIComponent(
-          company
-        )}&suburb=${encodeURIComponent(suburb)}&climbType=${encodeURIComponent(
-          climbType
-        )}`,
-        {
-          headers: { "X-Username": username },
-        }
-      )
-        .then((res) => res.json())
-        .then((data) =>
-          setGrades(
-            (data.results || []).sort((a, b) => a.GradeOrder - b.GradeOrder)
-          )
-        )
-        .catch(() => setGrades([]));
-      // Fetch colors - URL changed from http://localhost:7071/api/misc_additions?entity=colours
-      fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=colours&company=${encodeURIComponent(
-          company
-        )}`,
-        {
-          headers: { "X-Username": username },
-        }
-      )
-        .then((res) => res.json())
-        .then((data) => setColors(data.results || []))
-        .catch(() => setColors([]));
-    }
-  }, [addRouteOpen, company, suburb, climbType, username]);
-
-  // Filter locations by selected climb type and sort numerically if possible
-  let filteredLocations = climbType
-    ? locations.filter((l) => l.climbType === climbType)
-    : locations;
-  // Try to sort numerically if all names are numbers
-  if (
-    filteredLocations.length > 0 &&
-    filteredLocations.every((l) => /^\d+$/.test(l.name))
-  ) {
-    filteredLocations = [...filteredLocations].sort((a, b) => Number(a.name) - Number(b.name));
-  }
-
-  const fetchRoutes = async () => {
     setLoading(true);
     setError("");
-    setRoutes([]);
     try {
-      const params = new URLSearchParams({
-        company,
-        suburb,
-        location,
-        type_column: climbType,
-      });
-      const res = await fetch(
-        `https://climbing-backend-functions.azurewebsites.net/api/routes?${params.toString()}`,
-        {
-          headers: { "X-Username": username },
-        }
-      );
-      if (!res.ok) throw new Error("Failed to fetch routes");
-      const data = await res.json();
+      const data = await api("routes", { params: { company, suburb, location, type_column: climbType } });
       setRoutes(data.routes || []);
     } catch (e) {
       setError(e.message);
+      setRoutes([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, [company, suburb, climbType, location]);
 
-  const archiveRoute = async (rid) => {
+  useEffect(() => {
+    fetchRoutes();
+  }, [fetchRoutes, refreshKey]);
+
+  // My attempts at this wall
+  useEffect(() => {
+    if (!(company && suburb && location && climbType)) {
+      setUserAttempts([]);
+      return;
+    }
+    api("attempts", { params: { company, suburb, location, type_column: climbType } })
+      .then((data) => setUserAttempts(data.attempts || []))
+      .catch(() => setUserAttempts([]));
+  }, [company, suburb, location, climbType, refreshKey]);
+
+  // All my attempts at this gym, by difficulty
+  useEffect(() => {
+    if (!(company && suburb && climbType)) {
+      setSortedAttempts([]);
+      return;
+    }
+    api("attempts", { params: { dashboard: "all_attempts_sorted", company, suburb, type_column: climbType } })
+      .then((data) => setSortedAttempts(data.sorted_attempts || []))
+      .catch(() => setSortedAttempts([]));
+  }, [company, suburb, climbType, refreshKey]);
+
+  // Grades/colours for the add-route form
+  useEffect(() => {
+    if (!(addRouteOpen && company && suburb && climbType)) return;
+    setAddRouteError("");
+    api("misc_additions", { params: { entity: "grades", company, suburb, climbType } })
+      .then((data) => setGrades((data.results || []).sort((a, b) => a.GradeOrder - b.GradeOrder)))
+      .catch(() => setGrades([]));
+    api("misc_additions", { params: { entity: "colours", company } })
+      .then((data) => setColors(data.results || []))
+      .catch(() => setColors([]));
+  }, [addRouteOpen, company, suburb, climbType]);
+
+  // Locations for the chosen type, numeric order where possible
+  let filteredLocations = climbType ? locations.filter((l) => l.climbType === climbType) : locations;
+  if (filteredLocations.length > 0 && filteredLocations.every((l) => /^\d+$/.test(l.name))) {
+    filteredLocations = [...filteredLocations].sort((a, b) => Number(a.name) - Number(b.name));
+  }
+
+  const routeSummary = summariseAttempts(userAttempts);
+
+  function handleSort(column) {
+    if (sortBy === column) setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    else {
+      setSortBy(column);
+      setSortDirection("asc");
+    }
+  }
+  function renderSortIcon(column) {
+    if (sortBy !== column) return null;
+    return sortDirection === "asc" ? "▲" : "▼";
+  }
+  function getSortedAttempts() {
+    return [...sortedAttempts].sort((a, b) => {
+      let valA;
+      let valB;
+      switch (sortBy) {
+        case "Grade":
+          valA = a.GradeOrder ?? a.Grade;
+          valB = b.GradeOrder ?? b.Grade;
+          break;
+        case "Location": {
+          const numeric = /^\d+$/.test(a.Location || "") && /^\d+$/.test(b.Location || "");
+          valA = numeric ? Number(a.Location) : a.Location || "";
+          valB = numeric ? Number(b.Location) : b.Location || "";
+          break;
+        }
+        case "Mode_column":
+          valA = a.Mode_column || "";
+          valB = b.Mode_column || "";
+          break;
+        case "Result":
+          valA = a.ResultOrder ?? 0;
+          valB = b.ResultOrder ?? 0;
+          break;
+        case "Datetime":
+          valA = new Date(`${a.Date_column}T${a.Time_column || "00:00"}`);
+          valB = new Date(`${b.Date_column}T${b.Time_column || "00:00"}`);
+          break;
+        default:
+          valA = a[sortBy] || "";
+          valB = b[sortBy] || "";
+      }
+      if (valA < valB) return sortDirection === "asc" ? -1 : 1;
+      if (valA > valB) return sortDirection === "asc" ? 1 : -1;
+      return 0;
+    });
+  }
+
+  const archiveRoute = async (route) => {
+    if (!window.confirm(`Archive ${route.Grade} ${route.Colour}? (Your attempts are kept.)`)) return;
     setError("");
     try {
-      console.log("Archiving route with username:", username);
-      const res = await fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/routes",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Username": username,
-          },
-          body: JSON.stringify({ action: "archive", rid }),
-        }
-      );
-      if (!res.ok) throw new Error("Failed to archive route");
-      await fetchRoutes();
+      await api("routes", { method: "POST", body: { action: "archive", rid: route.RID } });
+      flash("Route archived");
+      refresh();
     } catch (e) {
-      console.error("Error archiving route:", e);
       setError(e.message);
     }
   };
 
-  const handleAddAttemptClick = (route) => {
-    // Optionally, fetch the current max attempt number for this route from backend if needed
-    setSelectedRoute(route);
-    setNextAttemptNo(1); // Or logic to determine next attempt number
+  const resetWall = async () => {
+    const n = routes.length;
+    if (
+      !window.confirm(
+        `Wall reset: archive all ${n} current route${n === 1 ? "" : "s"} on wall ${location}?\n\n` +
+          "Your attempt history is kept. Then add the new routes."
+      )
+    )
+      return;
+    setError("");
+    try {
+      const data = await api("routes", {
+        method: "POST",
+        body: { action: "archive_location", company, suburb, location, type_column: climbType },
+      });
+      flash(`${data.archived} route(s) archived. Add the new set:`);
+      refresh();
+      setAddRouteOpen(true);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const openAttempt = (route) => {
+    setSelectedRoute({ ...route, Location: location });
+    setAttemptError("");
     setAttemptModalOpen(true);
   };
 
   const handleAttemptSubmit = async (attemptData) => {
-    setLoading(true);
-    setError("");
+    setAttemptSaving(true);
+    setAttemptError("");
     try {
-      const res = await fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/attempts",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Username": username,
-          },
-          body: JSON.stringify(attemptData),
-        }
-      );
-      if (!res.ok) throw new Error("Failed to add attempt");
+      const data = await api("attempts", { method: "POST", body: attemptData });
+      writeLocal(LAST_MODE_KEY, attemptData.mode);
+      setLastMode(attemptData.mode);
       setAttemptModalOpen(false);
       setSelectedRoute(null);
-      await fetchRoutes();
+      flash(`Logged attempt #${data.attempt_no}: ${attemptData.result}`);
+      refresh();
     } catch (e) {
-      setError(e.message);
+      setAttemptError(e.message);
     } finally {
-      setLoading(false);
+      setAttemptSaving(false);
     }
   };
 
-  const handleAddRoute = async ({ grade, color, numberHolds }) => {
+  // Returns true on success so the modal can stay open for "Add + next"
+  const handleAddRoute = async ({ grade, color, numberHolds }, keepOpen) => {
     setAddRouteLoading(true);
     setAddRouteError("");
     try {
-      const routeObj = {
-        companyName: company,
-        suburb,
-        location,
-        type_column: climbType,
-        grade,
-        colour: color,
-        numberHolds: climbType === "Boulder" ? Number(numberHolds) : undefined,
-      };
-      const body = {
-        action: "add",
-        routes: [routeObj],
-      };
-      const res = await fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/routes",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Username": username,
-          },
-          body: JSON.stringify(body),
-        }
-      );
-      if (!res.ok) throw new Error("Failed to add route");
-      setAddRouteOpen(false);
-      await fetchRoutes();
+      await api("routes", {
+        method: "POST",
+        body: {
+          action: "add",
+          routes: [
+            {
+              companyName: company,
+              suburb,
+              location,
+              type_column: climbType,
+              grade,
+              colour: color,
+              numberHolds: climbType === "Boulder" && numberHolds !== "" ? Number(numberHolds) : undefined,
+            },
+          ],
+        },
+      });
+      if (!keepOpen) setAddRouteOpen(false);
+      refresh();
+      return true;
     } catch (e) {
       setAddRouteError(e.message);
+      return false;
     } finally {
       setAddRouteLoading(false);
     }
   };
 
+  const wallSelected = company && suburb && climbType && location;
+
   return (
     <div className={styles.dashboardContainer}>
-      {/* Projects Dashboard at the top */}
-      <ProjectsDashboard
-        username={username}
-        company={company}
-        suburb={suburb}
-        climbType={climbType}
-      />
-      <h3>Manage Routes, Add Attempts</h3>
-      <div style={{ marginBottom: 16 }}>
-        <select
-          value={company}
-          onChange={(e) => setCompany(e.target.value)}
-          style={{ marginRight: 8 }}
-        >
-          <option value="">Select Company</option>
+      <ProjectsDashboard company={company} suburb={suburb} climbType={climbType} refreshKey={refreshKey} />
+
+      <h3 style={{ marginTop: 16 }}>Log attempts</h3>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+        <select value={company} onChange={(e) => setCompany(e.target.value)}>
+          <option value="">Company</option>
           {companies.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
         </select>
-        <select
-          value={suburb}
-          onChange={(e) => setSuburb(e.target.value)}
-          style={{ marginRight: 8 }}
-          disabled={!company}
-        >
-          <option value="">Select Gym</option>
+        <select value={suburb} onChange={(e) => setSuburb(e.target.value)} disabled={!company}>
+          <option value="">Gym</option>
           {gyms.map((g) => (
             <option key={g} value={g}>
               {g}
@@ -641,11 +592,13 @@ function RoutesByLocation({ username }) {
         </select>
         <select
           value={climbType}
-          onChange={(e) => setClimbType(e.target.value)}
-          style={{ marginRight: 8 }}
+          onChange={(e) => {
+            setClimbType(e.target.value);
+            setLocation("");
+          }}
           disabled={!suburb || climbTypes.length === 0}
         >
-          <option value="">Select Climb Type</option>
+          <option value="">Type</option>
           {climbTypes.map((t) => (
             <option key={t} value={t}>
               {t}
@@ -655,148 +608,170 @@ function RoutesByLocation({ username }) {
         <select
           value={location}
           onChange={(e) => setLocation(e.target.value)}
-          style={{ marginRight: 8 }}
           disabled={!climbType}
+          style={{ fontWeight: 600 }}
         >
-          <option value="">Select Location</option>
+          <option value="">Wall</option>
           {filteredLocations.map((l) => (
             <option key={l.name} value={l.name}>
               {l.name}
             </option>
           ))}
         </select>
-        <select
-          value={typeColumn}
-          onChange={(e) => setTypeColumn(e.target.value)}
-          style={{ display: "none" }}
-        >
-          <option value="Sport">Sport</option>
-          <option value="Boulder">Boulder</option>
-        </select>
-        <button
-          onClick={fetchRoutes}
-          style={{ marginLeft: 12 }}
-          disabled={!(company && suburb && climbType && location)}
-        >
-          Fetch Routes
-        </button>
       </div>
-      {loading && <div>Loading...</div>}
-      {error && <div style={{ color: "red" }}>{error}</div>}
-      {company && suburb && climbType && location && !loading && (
-        <div style={{ margin: "16px 0" }}>
-          <button onClick={() => setAddRouteOpen(true)} disabled={loading}>
-            Add New Route
-          </button>
+
+      {notice && (
+        <div role="status" style={{ background: "#e8f8ef", color: "#1e8449", padding: "8px 12px", borderRadius: 6, marginBottom: 8 }}>
+          {notice}
         </div>
       )}
-      <table
-        className={styles.styledTable}
-        style={{ marginTop: 16 }}
-      >
-        <thead>
-          <tr>
-            <th>Grade</th>
-            <th>Colour</th>
-            {climbType === "Boulder" && <th>Num Holds</th>}
-            <th>Archive</th>
-            <th>Add Attempt</th>
-          </tr>
-        </thead>
-        <tbody>
-          {routes.map((route) => (
-            <tr key={route.RID}>
-              <td>{route.Grade}</td>
-              <td>{route.Colour}</td>
-              {climbType === "Boulder" && <td>{route.NumberHolds}</td>}
-              <td>
-                <button onClick={() => archiveRoute(route.RID)}>Archive</button>
-              </td>
-              <td>
-                <button onClick={() => handleAddAttemptClick(route)}>
-                  Add Attempt
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {/* Add new gym details */}
-      <div style={{ marginTop: 32 }}>
-      <h3>Add New Gym Details</h3>
-      <button onClick={() => navigate('/add-gyms')} className="btn btn-info mt-2 ms-2">Add new gym details</button>
-      </div>
-      {/* Previous Attempts at this Location - div and table styles as per previous table*/}
-        <div className={styles.dashboardContainer}>
-          <h3>Your Attempts at this Location</h3>
-          {loading ? (
-            <div>Loading...</div>
-          ) : userAttempts.length === 0 ? (
-            <div>No attempts found.</div>
+      {error && <div style={{ color: "red", marginBottom: 8 }}>{error}</div>}
+      {loading && <div>Loading routes…</div>}
+
+      {wallSelected && !loading && (
+        <>
+          {routes.length === 0 ? (
+            <div style={{ margin: "8px 0" }}>No current routes on this wall yet.</div>
           ) : (
             <table className={styles.styledTable}>
               <thead>
                 <tr>
-                  <th>Gr</th>
+                  <th>Grade</th>
                   <th>Colour</th>
-                  <th>Mode</th>
-                  <th>Result</th>
-                  <th>Comments</th>
-                  <th>Date</th>
-                  <th>Time</th>
+                  {climbType === "Boulder" && <th>Holds</th>}
+                  <th>Me</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
-                {userAttempts.map((a, idx) => (
-                  <tr key={idx}>
-                    <td>{a.Grade}</td>
-                    <td>{a.Colour}</td>
-                    <td>{a.Mode_column}</td>
-                    <td>{a.Result}</td>
-                    <td>{a.Notes}</td>
-                    <td>{formatDateShort(a.Date_column)}</td>
-                    <td>{formatTimeShort(a.Time_column)}</td>
-                  </tr>
-                ))}
+                {routes.map((route) => {
+                  const s = routeSummary[route.RID];
+                  return (
+                    <tr key={route.RID}>
+                      <td>{route.Grade}</td>
+                      <td>{route.Colour}</td>
+                      {climbType === "Boulder" && <td>{route.NumberHolds || ""}</td>}
+                      <td>{s ? (s.sent ? "✓ sent" : `${s.count} att`) : "–"}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <button onClick={() => openAttempt(route)} style={{ padding: "8px 14px" }}>
+                          Log
+                        </button>{" "}
+                        <button
+                          onClick={() => archiveRoute(route)}
+                          title="Archive route"
+                          style={{ background: "transparent", color: "#888", padding: "8px 6px" }}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
-        </div>
-        {sortedAttempts.length > 0 && (
-          <div className={styles.dashboardContainer}>
-            <h3>All Attempts by Difficulty</h3>
-            <table className={styles.styledTable}>
-              <thead>
-                <tr>
-                  <th onClick={() => handleSort('Grade')} style={{cursor: 'pointer'}}>Grade {renderSortIcon('Grade')}</th>
-                  <th>Colour</th>
-                  <th onClick={() => handleSort('Mode_column')} style={{cursor: 'pointer'}}>Mode {renderSortIcon('Mode_column')}</th>
-                  <th onClick={() => handleSort('Result')} style={{cursor: 'pointer'}}>Result {renderSortIcon('Result')}</th>
-                  <th>Comments</th>
-                  <th onClick={() => handleSort('Datetime')} style={{cursor: 'pointer'}}>Datetime {renderSortIcon('Datetime')}</th>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
+            <button onClick={() => setAddRouteOpen(true)}>+ Add routes</button>
+            {routes.length > 0 && (
+              <button onClick={resetWall} style={{ background: "#e67e22" }}>
+                Wall reset
+              </button>
+            )}
+            <button onClick={refresh} style={{ background: "#95a5a6" }}>
+              Refresh
+            </button>
+          </div>
+        </>
+      )}
+
+      <div className={styles.dashboardContainer}>
+        <h3>Your attempts on this wall</h3>
+        {userAttempts.length === 0 ? (
+          <div>No attempts found.</div>
+        ) : (
+          <table className={styles.styledTable}>
+            <thead>
+              <tr>
+                <th>Gr</th>
+                <th>Colour</th>
+                <th>Mode</th>
+                <th>Result</th>
+                <th>Notes</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              {userAttempts.map((a, idx) => (
+                <tr key={idx}>
+                  <td>{a.Grade}</td>
+                  <td>{a.Colour}</td>
+                  <td>{a.Mode_column}</td>
+                  <td>{a.Result}</td>
+                  <td>{a.Notes}</td>
+                  <td>{formatDatetime(a.Date_column, a.Time_column)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {getSortedAttempts().map((a, idx) => (
-                  <tr key={idx}>
-                    <td>{a.Grade}</td>
-                    <td>{a.Colour}</td>
-                    <td>{a.Mode_column}</td>
-                    <td>{a.Result}</td>
-                    <td>{a.Notes}</td>
-                    <td>{formatDatetime(a.Date_column, a.Time_column)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {sortedAttempts.length > 0 && (
+        <div className={styles.dashboardContainer}>
+          <h3>All attempts by difficulty</h3>
+          <table className={styles.styledTable}>
+            <thead>
+              <tr>
+                <th onClick={() => handleSort("Grade")} style={{ cursor: "pointer" }}>
+                  Grade {renderSortIcon("Grade")}
+                </th>
+                <th>Colour</th>
+                <th onClick={() => handleSort("Location")} style={{ cursor: "pointer" }}>
+                  Wall {renderSortIcon("Location")}
+                </th>
+                <th onClick={() => handleSort("Mode_column")} style={{ cursor: "pointer" }}>
+                  Mode {renderSortIcon("Mode_column")}
+                </th>
+                <th onClick={() => handleSort("Result")} style={{ cursor: "pointer" }}>
+                  Result {renderSortIcon("Result")}
+                </th>
+                <th>Notes</th>
+                <th onClick={() => handleSort("Datetime")} style={{ cursor: "pointer" }}>
+                  When {renderSortIcon("Datetime")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {getSortedAttempts().map((a, idx) => (
+                <tr key={idx}>
+                  <td>{a.Grade}</td>
+                  <td>{a.Colour}</td>
+                  <td>{a.Location}</td>
+                  <td>{a.Mode_column}</td>
+                  <td>{a.Result}</td>
+                  <td>{a.Notes}</td>
+                  <td>{formatDatetime(a.Date_column, a.Time_column)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
+
+      <div style={{ marginTop: 32 }}>
+        <button onClick={() => navigate("/add-gyms")} style={{ background: "#95a5a6" }}>
+          Add gym / wall / colour details
+        </button>
+      </div>
+
       <AddAttemptModal
         open={attemptModalOpen}
         onClose={() => setAttemptModalOpen(false)}
         onSubmit={handleAttemptSubmit}
         route={selectedRoute || {}}
-        defaultAttemptNo={nextAttemptNo}
+        saving={attemptSaving}
+        error={attemptError}
+        defaultMode={lastMode}
       />
       <AddRouteModal
         open={addRouteOpen}
@@ -806,6 +781,8 @@ function RoutesByLocation({ username }) {
         colors={colors}
         loading={addRouteLoading}
         error={addRouteError}
+        climbType={climbType}
+        location={location}
       />
     </div>
   );

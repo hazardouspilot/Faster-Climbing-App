@@ -128,3 +128,26 @@ li {
     justify-content: space-between;
   }
 }
+/* Shown while the serverless database resumes from auto-pause */
+.waking-banner {
+  background: #fff8e1;
+  border: 1px solid #f5d76e;
+  color: #7a5d00;
+  padding: 0.6rem 1rem;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+}
+
+select {
+  padding: 0.5rem;
+  border: 1px solid #ccd;
+  border-radius: 4px;
+  font-size: 1rem;
+  background: #fff;
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  header h1 { font-size: 1.3rem; margin-bottom: 0; }
+  .app-container { padding: 0.5rem; }
+}

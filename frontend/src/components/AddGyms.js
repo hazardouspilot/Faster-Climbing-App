@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { api } from '../api';
 
 function AddGyms({ username }) {
   const navigate = useNavigate();
@@ -35,13 +36,7 @@ function AddGyms({ username }) {
     if (!username) return;
     setLoading(true);
     try {
-      const response = await fetch(`https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=company`, {
-        headers: { 'X-Username': username },
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
+      const data = await api('misc_additions', { params: { entity: 'company' } });
       setCompanies(data.results || []);
     } catch (e) {
       setError(`Failed to fetch companies: ${e.message}`);
@@ -53,11 +48,7 @@ function AddGyms({ username }) {
   const fetchGradeSystems = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=grade_system`);
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
+      const data = await api('misc_additions', { params: { entity: 'grade_system' } });
       setGradeSystems(data.results || []);
     } catch (e) {
       setError(`Failed to fetch grade systems: ${e.message}`);
@@ -76,14 +67,7 @@ function AddGyms({ username }) {
     setLoading(true);
     setError('');
     try {
-      const apiUrl = 'https://climbing-backend-functions.azurewebsites.net/api';
-      const response = await fetch(`${apiUrl}/misc_additions?entity=gym&company=${encodeURIComponent(companyName)}`, {
-        headers: { 'X-Username': username },
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      const data = await response.json();
+      const data = await api('misc_additions', { params: { entity: 'gym', company: companyName } });
       // Map to array of suburb strings for dropdown compatibility
       setGymsForSelection((data.results || []).map(g => g.Suburb));
     } catch (e) {
@@ -135,21 +119,7 @@ function AddGyms({ username }) {
           primaryCountry: newCompanyCountry.trim(),
         }
       };
-      const apiUrl = 'https://climbing-backend-functions.azurewebsites.net/api';
-      const response = await fetch(`${apiUrl}/misc_additions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Username': username,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
-      }
+      const responseData = await api('misc_additions', { method: 'POST', body: payload });
 
       setSuccessMessage(responseData.message || 'Company added successfully!');
       setNewCompanyName('');
@@ -192,21 +162,7 @@ function AddGyms({ username }) {
           country: newGymCountry.trim(),
         }
       };
-      const apiUrl = 'https://climbing-backend-functions.azurewebsites.net/api';
-      const response = await fetch(`${apiUrl}/misc_additions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Username': username,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
-      }
+      const responseData = await api('misc_additions', { method: 'POST', body: payload });
 
       setSuccessMessage(responseData.message || 'Gym added successfully!');
       setNewGymSuburb('');
@@ -242,21 +198,7 @@ function AddGyms({ username }) {
           colour: newColourName.trim(),
         }
       };
-      const apiUrl = 'https://climbing-backend-functions.azurewebsites.net/api';
-      const response = await fetch(`${apiUrl}/misc_additions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Username': username,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
-      }
+      const responseData = await api('misc_additions', { method: 'POST', body: payload });
 
       setSuccessMessage(responseData.message || 'Colour added successfully!');
       setNewColourName('');
@@ -328,22 +270,7 @@ function AddGyms({ username }) {
         data: locationsPayload,
       };
 
-      console.log('Submitting locations payload:', payload);
-      const apiUrl = 'https://climbing-backend-functions.azurewebsites.net/api';
-      const response = await fetch(`${apiUrl}/misc_additions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Username': username,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const responseData = await response.json();
-
-      if (!response.ok) {
-        throw new Error(responseData.error || `HTTP error! status: ${response.status}`);
-      }
+      const responseData = await api('misc_additions', { method: 'POST', body: payload });
 
       setSuccessMessage(responseData.message || 'Location(s) added successfully!');
       setLocationRangeStart('');

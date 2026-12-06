@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { api } from "../api";
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -45,30 +46,16 @@ const Register = () => {
     setLoading(true);
 
     try {
-      const response = await fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/register_users",
-        // `${process.env.REACT_APP_API_URL}/register_users`,
-        {
-          // changed from http://localhost:7071/api/register_users for deployment
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            username: formData.username,
-            password: formData.password,
-            firstName: formData.firstName,
-            lastName: formData.lastName,
-            email: formData.email,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Registration failed");
-      }
+      await api("register_users", {
+        method: "POST",
+        body: {
+          username: formData.username.trim(),
+          password: formData.password,
+          firstName: formData.firstName,
+          lastName: formData.lastName,
+          email: formData.email,
+        },
+      });
 
       setSuccess(true);
       // Reset form

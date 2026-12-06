@@ -1,13 +1,21 @@
 name: Azure Static Web Apps CI/CD
 
+# Deploys the React frontend only. The API (api/) is a separate Function App
+# (climbing-backend-functions) and is NOT deployed by this workflow.
 on:
   push:
     branches:
       - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/azure-static-web-apps-jolly-river-00b004d00.yml"
   pull_request:
     types: [opened, synchronize, reopened, closed]
     branches:
       - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/azure-static-web-apps-jolly-river-00b004d00.yml"
 
 jobs:
   build_and_deploy_job:
@@ -29,7 +37,7 @@ jobs:
           ###### Repository/Build Configurations - These values can be configured to match your app requirements. ######
           # For more information regarding Static Web App workflow configurations, please visit: https://aka.ms/swaworkflowconfig
           app_location: "frontend" # App source code path
-          api_location: "api" # Api source code path - optional
+          api_location: "" # Empty on purpose: the API is a standalone Function App, not SWA managed functions
           output_location: "build" # Built app content directory - optional
           ###### End of Repository/Build Configurations ######
 
