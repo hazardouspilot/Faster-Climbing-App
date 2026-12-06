@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { api, getSession, saveSession } from "../api";
 
 const Login = ({ onLoginSuccess }) => {
   const [credentials, setCredentials] = useState({
@@ -23,34 +24,19 @@ const Login = ({ onLoginSuccess }) => {
     setLoading(true);
 
     try {
-      const response = await fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/login_user",
-        // `${process.env.REACT_APP_API_URL}/login_user`,
-        {
-          // changed from http://localhost:7071/api/login_user for deployment
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            username: credentials.username,
-            password: credentials.password,
-          }),
-        }
-      );
+      const data = await api("login_user", {
+        method: "POST",
+        body: {
+          username: credentials.username.trim(),
+          password: credentials.password,
+        },
+      });
 
-      const data = await response.json();
+      // Persist user + signed token so you stay logged in on your phone
+      saveSession(data.user, data.token);
 
-      if (!response.ok) {
-        throw new Error(data.error || "Login failed");
-      }
-
-      // Store user data in localStorage for persistence
-      localStorage.setItem("userData", JSON.stringify(data.user));
-
-      // Call the onLoginSuccess callback with user data
       if (onLoginSuccess) {
-        onLoginSuccess(data.user);
+        onLoginSuccess(getSession());
       }
     } catch (err) {
       setError(err.message);

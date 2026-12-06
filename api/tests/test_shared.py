@@ -116,6 +116,24 @@ def test_connect_gives_up_after_all_retries():
     assert sleeps == list(CONNECT_RETRY_DELAYS)
 
 
+@pytest.mark.parametrize("host,server,port", [
+    ("myserver.database.windows.net", "myserver.database.windows.net", "1433"),
+    ("myserver.database.windows.net,1433", "myserver.database.windows.net", "1433"),
+    ("myserver.database.windows.net,14330", "myserver.database.windows.net", "14330"),
+])
+def test_db_host_formats(monkeypatch, host, server, port):
+    monkeypatch.setenv("DB_HOST", host)
+    seen = {}
+
+    def connect(**kwargs):
+        seen.update(kwargs)
+        return FakeConn()
+
+    with AzureSQLDB(connect=connect, sleep=lambda s: None).get_connection():
+        pass
+    assert (seen["server"], seen["port"]) == (server, port)
+
+
 def test_non_transient_errors_are_not_retried():
     sleeps = []
 

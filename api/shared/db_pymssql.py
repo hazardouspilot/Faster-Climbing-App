@@ -17,7 +17,10 @@ CONNECT_RETRY_DELAYS = (3, 5, 8, 10, 12, 15)  # seconds; ~53s total
 
 class AzureSQLDB:
     def __init__(self, connect=None, sleep=None):
-        self.server = os.getenv("DB_HOST")
+        # Accept pyodbc-style "host,port" as well as a plain host name.
+        host = (os.getenv("DB_HOST") or "").strip()
+        self.server, _, port = host.partition(",")
+        self.port = port.strip() or "1433"
         self.database = os.getenv("DB_NAME")
         self.user = os.getenv("DB_USER")
         self.password = os.getenv("DB_PASS")
@@ -34,6 +37,7 @@ class AzureSQLDB:
             try:
                 return self._connect(
                     server=self.server,
+                    port=self.port,
                     user=self.user,
                     password=self.password,
                     database=self.database,

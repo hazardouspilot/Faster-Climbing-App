@@ -1,35 +1,35 @@
 import React, { useState, useEffect } from "react";
-import "./App.css"; // Import CSS file for styling
+import "./App.css";
 import Login from "./components/Login";
 import Register from "./components/Register";
 import RoutesByLocation from "./components/RoutesByLocation";
-import AddGyms from './components/AddGyms';
-import { Routes, Route } from 'react-router-dom';
-import Users from "./components/Users";
+import AddGyms from "./components/AddGyms";
+import { Routes, Route } from "react-router-dom";
+import { clearSession, getSession, onApiEvent, warmUp } from "./api";
 
 function App() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => getSession());
   const [showRegister, setShowRegister] = useState(false);
+  const [waking, setWaking] = useState(false);
 
-  // Check if user is already logged in from localStorage
   useEffect(() => {
-    const savedUser = localStorage.getItem("userData");
-    if (savedUser) {
-      try {
-        setUser(JSON.parse(savedUser));
-      } catch (e) {
-        localStorage.removeItem("userData");
+    warmUp();
+    return onApiEvent((event) => {
+      if (event.type === "waking") setWaking(event.active);
+      if (event.type === "unauthorized") {
+        clearSession();
+        setUser(null);
       }
-    }
+    });
   }, []);
 
-  const handleLoginSuccess = (userData) => {
-    setUser(userData);
+  const handleLoginSuccess = (session) => {
+    setUser(session);
     setShowRegister(false);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("userData");
+    clearSession();
     setUser(null);
   };
 
@@ -44,6 +44,11 @@ function App() {
           </div>
         )}
       </header>
+      {waking && (
+        <div className="waking-banner" role="status">
+          Waking up the database (it naps when nobody's climbing)… this can take up to a minute.
+        </div>
+      )}
       <main>
         {!user ? (
           <div className="auth-container">
@@ -52,9 +57,7 @@ function App() {
                 <Register />
                 <p>
                   Already have an account?{" "}
-                  <button onClick={() => setShowRegister(false)}>
-                    Login instead
-                  </button>
+                  <button onClick={() => setShowRegister(false)}>Login instead</button>
                 </p>
               </>
             ) : (
@@ -62,9 +65,7 @@ function App() {
                 <Login onLoginSuccess={handleLoginSuccess} />
                 <p>
                   Don't have an account?{" "}
-                  <button onClick={() => setShowRegister(true)}>
-                    Register instead
-                  </button>
+                  <button onClick={() => setShowRegister(true)}>Register instead</button>
                 </p>
               </>
             )}
@@ -73,7 +74,6 @@ function App() {
           <div className="dashboard">
             <Routes>
               <Route path="/" element={<RoutesByLocation username={user.username} />} />
-              <Route path="/users" element={<Users />} />
               <Route path="/add-gyms" element={<AddGyms username={user.username} />} />
             </Routes>
           </div>

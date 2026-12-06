@@ -1,66 +1,85 @@
 import React, { useState, useEffect } from "react";
+import { api } from "../api";
 
-const AddAttemptModal = ({
-  open,
-  onClose,
-  onSubmit,
-  route,
-  defaultAttemptNo,
-}) => {
+// Reference lists rarely change: fetch once per page load.
+let cachedResults = null;
+let cachedModes = null;
+
+function nowDate() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function nowTime() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+const chip = (selected) => ({
+  padding: "10px 8px",
+  borderRadius: 8,
+  border: selected ? "2px solid #1f6fb2" : "1px solid #ccd",
+  background: selected ? "#3498db" : "#fff",
+  color: selected ? "#fff" : "#333",
+  fontSize: "0.95rem",
+  fontWeight: selected ? 600 : 400,
+});
+
+// Fast path at the wall: tap a result, (mode is remembered), tap Save.
+// Everything else is optional and tucked under "More details".
+const AddAttemptModal = ({ open, onClose, onSubmit, route, saving, error, defaultMode }) => {
+  const [resultOptions, setResultOptions] = useState(cachedResults || []);
+  const [modeOptions, setModeOptions] = useState(cachedModes || []);
   const [result, setResult] = useState("");
-  const [resultOptions, setResultOptions] = useState([]);
-  const [rating, setRating] = useState(0);
-  const [notes, setNotes] = useState("");
-  const [attemptNo, setAttemptNo] = useState(defaultAttemptNo || 1);
-  const [video, setVideo] = useState("");
-  const [date, setDate] = useState("");
-  const [time, setTime] = useState("");
   const [mode, setMode] = useState("");
-  const [modeOptions, setModeOptions] = useState([]);
+  const [notes, setNotes] = useState("");
+  const [rating, setRating] = useState(0);
+  const [attemptNo, setAttemptNo] = useState("");
+  const [video, setVideo] = useState("");
+  const [date, setDate] = useState(nowDate());
+  const [time, setTime] = useState(nowTime());
 
   useEffect(() => {
-    if (open) {
-      fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=result"
-        // `${process.env.REACT_APP_API_URL}/misc_additions?entity=result`
-      ) // changed from http://localhost:7071/api/misc_additions?entity=result for deployment
-        .then((res) => res.json())
+    if (!open) return;
+    setResult("");
+    setNotes("");
+    setRating(0);
+    setAttemptNo("");
+    setVideo("");
+    setDate(nowDate());
+    setTime(nowTime());
+    setMode(defaultMode || "");
+
+    if (!cachedResults) {
+      api("misc_additions", { params: { entity: "result" } })
         .then((data) => {
-          setResultOptions(data.results.map((r) => r.Result));
+          cachedResults = data.results.map((r) => r.Result);
+          setResultOptions(cachedResults);
         })
         .catch(() => setResultOptions([]));
-      fetch(
-        "https://climbing-backend-functions.azurewebsites.net/api/misc_additions?entity=mode"
-        // `${process.env.REACT_APP_API_URL}/misc_additions?entity=mode`
-      ) // changed from http://localhost:7071/api/misc_additions?entity=mode for deployment
-        .then((res) => res.json())
+    }
+    if (!cachedModes) {
+      api("misc_additions", { params: { entity: "mode" } })
         .then((data) => {
-          setModeOptions(data.results.map((r) => r.Mode_column));
+          cachedModes = data.results.map((r) => r.Mode_column);
+          setModeOptions(cachedModes);
+          if (!defaultMode && cachedModes.length === 1) setMode(cachedModes[0]);
         })
         .catch(() => setModeOptions([]));
-      // Set default date and time to now if not already set
-      const now = new Date();
-      const yyyy = now.getFullYear();
-      const mm = String(now.getMonth() + 1).padStart(2, "0");
-      const dd = String(now.getDate()).padStart(2, "0");
-      const hh = String(now.getHours()).padStart(2, "0");
-      const min = String(now.getMinutes()).padStart(2, "0");
-      if (!date) setDate(`${yyyy}-${mm}-${dd}`);
-      if (!time) setTime(`${hh}:${min}`);
     }
-  }, [open, date, time]);
+  }, [open, defaultMode]);
 
   if (!open) return null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (!result || !mode) return;
     onSubmit({
       rid: route.RID,
       mode,
       result,
       rating,
       notes,
-      attemptNo,
+      attemptNo: attemptNo === "" ? null : Number(attemptNo), // blank = automatic
       video,
       date,
       time,
@@ -69,116 +88,110 @@ const AddAttemptModal = ({
 
   return (
     <div
-      className="modal-overlay"
       style={{
         position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
+        inset: 0,
         background: "rgba(0,0,0,0.5)",
         display: "flex",
-        alignItems: "center",
+        alignItems: "flex-start",
         justifyContent: "center",
         zIndex: 1000,
+        overflowY: "auto",
       }}
     >
       <div
-        className="modal-content"
         style={{
           background: "#fff",
-          padding: 24,
-          borderRadius: 8,
-          minWidth: 320,
+          padding: 16,
+          borderRadius: 10,
+          width: "min(460px, 94vw)",
+          margin: "4vh 0",
         }}
       >
-        <h3>Add Attempt for Route {route.RID}</h3>
+        <h3 style={{ marginBottom: 8 }}>
+          {route.Grade} · {route.Colour}
+          {route.Location ? ` · wall ${route.Location}` : ""}
+        </h3>
+        {error && <div className="error-message" style={{ color: "#c0392b", marginBottom: 8 }}>{error}</div>}
         <form onSubmit={handleSubmit}>
-          <div>
-            <label>Attempt No:</label>
-            <input
-              type="number"
-              min="1"
-              value={attemptNo}
-              onChange={(e) => setAttemptNo(Number(e.target.value))}
-              required
-              style={{ width: 60 }}
-            />
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Result</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6, marginBottom: 12 }}>
+            {resultOptions.length === 0 && <div>Loading…</div>}
+            {resultOptions.map((opt) => (
+              <button type="button" key={opt} onClick={() => setResult(opt)} style={chip(result === opt)}>
+                {opt}
+              </button>
+            ))}
           </div>
-          <div>
-            <label>Result:</label>
-            <select
-              value={result}
-              onChange={(e) => setResult(e.target.value)}
-              required
+
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Mode</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+            {modeOptions.map((opt) => (
+              <button type="button" key={opt} onClick={() => setMode(opt)} style={{ ...chip(mode === opt), flex: 1 }}>
+                {opt}
+              </button>
+            ))}
+          </div>
+
+          <textarea
+            placeholder="Notes (optional)"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={2}
+            style={{ width: "100%", padding: 8, borderRadius: 6, border: "1px solid #ccd", marginBottom: 8 }}
+          />
+
+          <details style={{ marginBottom: 12 }}>
+            <summary style={{ cursor: "pointer", color: "#1f6fb2" }}>More details</summary>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+              <label>
+                Attempt no.
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="auto"
+                  value={attemptNo}
+                  onChange={(e) => setAttemptNo(e.target.value)}
+                />
+              </label>
+              <label>
+                Rating (0–5)
+                <input
+                  type="number"
+                  min="0"
+                  max="5"
+                  value={rating}
+                  onChange={(e) => setRating(Number(e.target.value))}
+                />
+              </label>
+              <label>
+                Date
+                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </label>
+              <label>
+                Time
+                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+              </label>
+              <label style={{ gridColumn: "1 / -1" }}>
+                Video URL
+                <input type="text" value={video} onChange={(e) => setVideo(e.target.value)} />
+              </label>
+            </div>
+          </details>
+
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="submit"
+              disabled={!result || !mode || saving}
+              style={{ flex: 2, padding: "12px", fontSize: "1.05rem", opacity: !result || !mode ? 0.6 : 1 }}
             >
-              <option value="">Select</option>
-              {resultOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label>Rating (0-5):</label>
-            <input
-              type="number"
-              min="0"
-              max="5"
-              value={rating}
-              onChange={(e) => setRating(Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <label>Notes:</label>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </div>
-          <div>
-            <label>Date:</label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </div>
-          <div>
-            <label>Time:</label>
-            <input
-              type="time"
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-            />
-          </div>
-          <div>
-            <label>Video URL:</label>
-            <input
-              type="text"
-              value={video}
-              onChange={(e) => setVideo(e.target.value)}
-            />
-          </div>
-          <div>
-            <label>Mode:</label>
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value)}
-              required
+              {saving ? "Saving…" : "Save attempt"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ flex: 1, background: "#95a5a6", padding: "12px" }}
             >
-              <option value="">Select</option>
-              {modeOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div style={{ marginTop: 16 }}>
-            <button type="submit">Add Attempt</button>
-            <button type="button" onClick={onClose} style={{ marginLeft: 8 }}>
               Cancel
             </button>
           </div>
